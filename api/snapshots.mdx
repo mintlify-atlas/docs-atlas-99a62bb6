@@ -1,0 +1,170 @@
+---
+title: "Snapshot and timelapse video export API endpoints"
+description: "Generate georeferenced PNG snapshots or MP4 timelapse videos from Himawari satellite composites for any geographic bounding box and time range."
+---
+
+The snapshot endpoints let you export satellite imagery for a geographic area as a static PNG or as an MP4 timelapse. Images are rendered from COG tiles, then coastlines are overlaid using pycoast. Completed files are stored in MinIO and served from a stable URL. Neither endpoint requires authentication.
+
+Two modes are supported depending on whether you supply a `timedelta`:
+
+- **Single snapshot** — omit `timedelta` to generate one PNG image for a single observation time.
+- **Timelapse series** — include `timedelta` (in minutes) to generate an MP4 video spanning from `timestamp` to `timestamp + timedelta`. Frames are sampled at 10-minute intervals and encoded at 4 fps.
+
+<Note>
+  The server checks that all required COG files already exist before rendering. If any are missing, it creates low-priority processing tasks and returns `202 Accepted` with a `pending` status. Retry the same request once those tasks complete.
+</Note>
+
+---
+
+## POST /api/snapshots
+
+Creates a snapshot image or timelapse video. The response is synchronous — the server renders the output before responding.
+
+No authentication required.
+
+### Request body
+
+<ParamField body="bbox" type="number[]" required>
+  Geographic bounding box as `[min_lng, min_lat, max_lng, max_lat]` in WGS 84 decimal degrees.
+</ParamField>
+
+<ParamField body="timestamp" type="string" required>
+  Start time (or the only time, for a single snapshot) in ISO 8601 format, e.g., `2025-04-20T04:00:00Z`.
+</ParamField>
+
+<ParamField body="composite" type="string" required>
+  Composite name in underscore format (e.g., `ir_clouds`, `true_color`). Must be one of the composites configured on the server.
+</ParamField>
+
+<ParamField body="timedelta" type="number">
+  Duration of the timelapse in minutes. Must be a positive number. Maximum `1440` (24 hours). Omit this field to create a single PNG snapshot instead of an MP4 video.
+</ParamField>
+
+### Responses
+
+| Status | Description |
+| ------ | ----------- |
+| `201`  | Snapshot or timelapse generated successfully. `download_url` is present. |
+| `202`  | One or more COG files are missing. Tasks have been queued; retry later. |
+| `400`  | Invalid or missing request fields |
+
+#### 201 — single snapshot ready
+
+<ResponseField name="status" type="string">Always `completed`.</ResponseField>
+<ResponseField name="download_url" type="string">Root-relative path to download the PNG, e.g., `/snapshots/image/snapshot_ir_clouds_20250420_0400_a1b2c3d4.png`.</ResponseField>
+<ResponseField name="filename" type="string">Base filename, e.g., `snapshot_ir_clouds_20250420_0400_a1b2c3d4.png`.</ResponseField>
+
+#### 201 — timelapse ready
+
+<ResponseField name="status" type="string">Always `completed`.</ResponseField>
+<ResponseField name="download_url" type="string">Root-relative path to the MP4 file.</ResponseField>
+<ResponseField name="filename" type="string">Base filename of the MP4.</ResponseField>
+<ResponseField name="frame_count" type="integer">Number of frames in the video.</ResponseField>
+<ResponseField name="time_range" type="object">
+  <Expandable title="properties">
+    <ResponseField name="start" type="string">ISO 8601 start time.</ResponseField>
+    <ResponseField name="end" type="string">ISO 8601 end time (start + timedelta).</ResponseField>
+  </Expandable>
+</ResponseField>
+
+#### 202 — data not yet available
+
+<ResponseField name="status" type="string">Always `pending`.</ResponseField>
+<ResponseField name="message" type="string">Description of what is missing.</ResponseField>
+<ResponseField name="task_id" type="string">For single snapshots: the task ID created to generate the missing COG.</ResponseField>
+<ResponseField name="task_ids" type="string[]">For series snapshots: array of task IDs created for all missing COGs.</ResponseField>
+<ResponseField name="missing_count" type="integer">Number of missing COG files (series only).</ResponseField>
+<ResponseField name="total_count" type="integer">Total number of frames required (series only).</ResponseField>
+
+<CodeGroup>
+
+```bash Single snapshot
+curl -X POST https://your-server/api/snapshots \
+  -H "Content-Type: application/json" \
+  -d '{
+    "bbox": [119.29, 13.68, 123.84, 20.27],
+    "timestamp": "2025-04-20T04:00:00Z",
+    "composite": "ir_clouds"
+  }'
+```
+
+```bash 4-hour timelapse
+curl -X POST https://your-server/api/snapshots \
+  -H "Content-Type: application/json" \
+  -d '{
+    "bbox": [119.29, 13.68, 123.84, 20.27],
+    "timestamp": "2025-04-20T00:00:00Z",
+    "composite": "true_color",
+    "timedelta": 240
+  }'
+```
+
+```json 201 single snapshot
+{
+  "status": "completed",
+  "download_url": "/snapshots/image/snapshot_ir_clouds_20250420_0400_a1b2c3d4.png",
+  "filename": "snapshot_ir_clouds_20250420_0400_a1b2c3d4.png"
+}
+```
+
+```json 201 timelapse
+{
+  "status": "completed",
+  "download_url": "/snapshots/video/snapshot_true_color_20250420_0000_to_20250420_0400_a1b2c3d4.mp4",
+  "filename": "snapshot_true_color_20250420_0000_to_20250420_0400_a1b2c3d4.mp4",
+  "frame_count": 25,
+  "time_range": {
+    "start": "2025-04-20T00:00:00+00:00",
+    "end": "2025-04-20T04:00:00+00:00"
+  }
+}
+```
+
+```json 202 pending
+{
+  "status": "pending",
+  "message": "COG file not found. Task created for processing.",
+  "task_id": "ir_clouds_20250420_040000_a1b2c3d4"
+}
+```
+
+</CodeGroup>
+
+<Warning>
+  Timelapse generation is synchronous and can take several seconds or more depending on the time range and bounding box size. For a 24-hour series at 10-minute intervals, the server must render up to 144 frames.
+</Warning>
+
+---
+
+## GET /snapshots/\{object_name\}
+
+Downloads a previously generated snapshot or timelapse file from MinIO. The `object_name` path component is taken directly from the `download_url` field in the `POST /api/snapshots` response.
+
+No authentication required.
+
+### Path parameters
+
+<ParamField path="object_name" type="string" required>
+  Object path within the snapshot bucket, e.g., `image/snapshot_ir_clouds_20250420_0400_a1b2c3d4.png` or `video/snapshot_true_color_20250420_0000_to_20250420_0400_a1b2c3d4.mp4`. This value is provided by the `download_url` field — do not construct it manually.
+</ParamField>
+
+### Response
+
+| Status | Description |
+| ------ | ----------- |
+| `200`  | File data with appropriate `Content-Type` |
+
+The `Content-Type` header is set based on the file extension:
+
+| Extension | Content-Type |
+| --------- | ------------ |
+| `.png`    | `image/png` |
+| `.mp4`    | `video/mp4` |
+| other     | `application/octet-stream` |
+
+The response also includes `Content-Disposition: inline; filename="<basename>"`, which causes browsers to display the file inline rather than prompting a download.
+
+```bash
+curl -o output.png \
+  "https://your-server/snapshots/image/snapshot_ir_clouds_20250420_0400_a1b2c3d4.png"
+```

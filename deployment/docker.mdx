@@ -1,0 +1,139 @@
+---
+title: "Deploy the full Twilight stack with Docker Compose"
+description: "Deploy Twilight's Flask server, satellite processing workers, MinIO object store, Redis, and Nginx on a single host using Docker Compose."
+---
+
+Docker Compose is the recommended way to run a complete Twilight instance. The setup uses two Compose files: `docker-compose.yml` for the core infrastructure (Redis, MinIO, Flask server, and Nginx), and `docker-compose.workers.yml` for the three worker roles that download and process satellite data.
+
+## Services overview
+
+The core stack defines four services:
+
+| Service | Image | Port(s) | Role |
+|---------|-------|---------|------|
+| `redis` | `redis:alpine` | `6379` | Task queue and state management |
+| `minio` | `minio/minio` | `9000`, `9001` | Object storage for raw and processed tiles |
+| `server` | `twilight-server:latest` | `5000` (internal) | Flask API and tile server |
+| `nginx` | `twilight-client:latest` | `80` | Static frontend and reverse proxy |
+
+Two named volumes are created automatically:
+
+- `minio_data` — persists all MinIO objects across restarts
+- `mbtiles_data` — persists MBTiles files served by the Flask server
+
+The worker Compose file adds three additional services that all use the `twilight-worker:latest` image:
+
+- `worker-sync` — syncs raw HSD files from NOAA S3 to local MinIO
+- `worker-task` — monitors data availability and generates processing tasks
+- `worker-processor` — pulls tasks from the queue and generates composite tiles
+
+## Step-by-step deployment
+
+<Steps>
+  <Step title="Clone the repository">
+    Clone the Twilight repository and enter the project directory:
+
+    ```bash
+    git clone https://github.com/up1and/twilight.git
+    cd twilight
+    ```
+  </Step>
+
+  <Step title="Configure environment variables">
+    Copy the sample environment file and edit it with your credentials:
+
+    ```bash
+    cp .env.sample .env
+    ```
+
+    At minimum, set the following values in `.env`:
+
+    | Variable | Default | Description |
+    |----------|---------|-------------|
+    | `MINIO_ACCESS_KEY` | `minioadmin` | MinIO root username |
+    | `MINIO_SECRET_KEY` | `minioadmin` | MinIO root password |
+    | `AUTH_KEY` | `twilight-secret` | Shared secret for worker-to-server API requests |
+    | `REDIS_URL` | `redis://redis:6379/0` | Redis connection string (server only) |
+    | `CACHE_SIZE_LIMIT` | `200` | Maximum on-disk cache per worker-processor, in GB |
+
+    <Warning>
+      Change `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, and `AUTH_KEY` before deploying to any environment reachable from the internet. The defaults are well-known and must not be used in production.
+    </Warning>
+  </Step>
+
+  <Step title="Build and start the core services">
+    Build the server and client images, then start Redis, MinIO, the Flask server, and Nginx:
+
+    ```bash
+    docker compose up -d redis minio server nginx
+    ```
+
+    Starting only the named services ensures the images are built before the workers try to use them. MinIO's web console is available at `http://localhost:9001` once the container is healthy.
+  </Step>
+
+  <Step title="Start the workers">
+    Start all three worker roles using the separate Compose file:
+
+    ```bash
+    docker compose -f docker-compose.workers.yml up -d
+    ```
+
+    Each worker role runs a different command against the same image:
+
+    <CodeGroup>
+
+    ```yaml worker-sync
+    command: python main.py --sync
+    ```
+
+    ```yaml worker-task
+    command: python main.py --task
+    ```
+
+    ```yaml worker-processor
+    command: python main.py --worker
+    ```
+
+    </CodeGroup>
+
+    `worker-sync` and `worker-task` are typically run as single instances. `worker-processor` can be scaled horizontally—see [Scaling Twilight workers](/deployment/scaling) for details.
+  </Step>
+
+  <Step title="Access the application">
+    Open your browser and navigate to `http://localhost`. Nginx serves the React frontend on port `80` and proxies API and tile requests to the Flask server at `http://server:5000`.
+
+    <Note>
+      The Nginx configuration mounts `./docker/nginx/nginx.conf` into the container. It routes `/api/` and `/tiles/` to the server and serves the compiled React SPA from `/usr/share/nginx/html` for all other paths.
+    </Note>
+  </Step>
+</Steps>
+
+## Worker environment variables
+
+`worker-processor` accepts an additional variable that the other workers do not:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `CACHE_SIZE_LIMIT` | `200` | Maximum size of the local satellite data cache in GB, mounted at `/tmp/himawari_cache` |
+
+Tune `CACHE_SIZE_LIMIT` based on the available disk space on your Docker host. Each 10-minute Himawari observation set is approximately 1–2 GB of raw HSD data before processing.
+
+## Viewing logs
+
+```bash
+# All core services
+docker compose logs -f
+
+# A specific worker role
+docker compose -f docker-compose.workers.yml logs -f worker-processor
+```
+
+## Stopping the stack
+
+```bash
+# Stop core services (data volumes are preserved)
+docker compose down
+
+# Stop workers
+docker compose -f docker-compose.workers.yml down
+```

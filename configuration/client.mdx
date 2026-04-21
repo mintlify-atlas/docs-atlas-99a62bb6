@@ -1,0 +1,78 @@
+---
+title: "Client settings: API endpoint and authentication token"
+description: "Configure the Twilight web client API endpoint and authentication token through the Settings UI or directly via browser localStorage."
+---
+
+The Twilight web client stores its configuration in the browser's `localStorage`. There are two settings you can configure: the API endpoint the client connects to, and the authentication token it uses to identify itself to the server. Both are set through the in-app **Settings** panel, or you can write them programmatically for automated or embedded deployments.
+
+<Note>
+  All client settings are stored in browser `localStorage` and are scoped to the origin of the page. Clearing browser data or using a private/incognito window will reset them to their defaults.
+</Note>
+
+## Settings
+
+### API endpoint
+
+The client sends all requests relative to the page origin by default — no configuration is required when the frontend and backend are served through the same reverse proxy (the standard Docker Compose setup). If you expose the API on a different origin or port, enter the full base URL in the **Settings** panel.
+
+When set, the `endpoint` value is stored under the `endpoint` key in `localStorage` and prepended to every API request path.
+
+### Authentication token
+
+The client reads the token stored under the `auth-token` key in `localStorage` and sends it as a `Bearer` token in the `Authorization` header of every API request:
+
+```
+Authorization: Bearer <your-token>
+```
+
+This token must match the `AUTH_KEY` value configured on the server. Without a valid token, requests to protected API routes will be rejected.
+
+## Configuring via the Settings UI
+
+<Steps>
+  <Step title="Open Settings">
+    Click the **Settings** icon in the application toolbar to open the settings panel.
+  </Step>
+  <Step title="Enter the API endpoint (if needed)">
+    If your API is not served from the same origin as the frontend, enter the full base URL, for example `http://192.168.1.100:5000`. Leave this field empty to use the default same-origin behaviour.
+  </Step>
+  <Step title="Enter your auth token">
+    Paste the value of `AUTH_KEY` from your server configuration into the **Auth token** field.
+  </Step>
+  <Step title="Save">
+    Click **Save**. The client stores the values in `localStorage` and uses them immediately for all subsequent requests.
+  </Step>
+</Steps>
+
+## Configuring via localStorage
+
+You can set the values directly from the browser console or from a script for automated setups:
+
+<CodeGroup>
+
+```javascript browser console
+// Set the API endpoint (omit or set to empty string for same-origin)
+localStorage.setItem("endpoint", "http://192.168.1.100:5000");
+
+// Set the authentication token
+localStorage.setItem("auth-token", "your-auth-key");
+```
+
+```javascript clear settings
+// Remove a value (client falls back to its default)
+localStorage.removeItem("endpoint");
+localStorage.removeItem("auth-token");
+```
+
+</CodeGroup>
+
+<Tip>
+  You can verify your token works by opening the browser console and checking that API calls to `/api/composites/latest` return data rather than a `401` or `403` response.
+</Tip>
+
+## localStorage key reference
+
+| Key | Description |
+|---|---|
+| `auth-token` | Bearer token sent in the `Authorization` header of every API request. Must match `AUTH_KEY` on the server. |
+| `endpoint` | Base URL prepended to API request paths. Leave unset when the API is served from the same origin. |

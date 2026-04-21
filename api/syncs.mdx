@@ -1,0 +1,237 @@
+---
+title: "Sync tracking API: monitor Himawari data downloads"
+description: "Create and update sync records for raw Himawari HSD file ingestion from NOAA S3, and query download progress by timestamp and source."
+---
+
+The sync API tracks raw satellite data download operations. Each sync record represents one 10-minute observation slot being ingested from a source (by default `himawari`). Sync records are retained for up to 30 days (configurable via `SYNC_EXPIRE_DAYS`). All endpoints require authentication.
+
+<Info>
+  Authenticate every request by setting `Authorization: Bearer <token>`, where `<token>` is the value of the `AUTH_KEY` environment variable on the server (default: `twilight-secret`).
+</Info>
+
+### Sync lifecycle
+
+A sync record transitions through the following states:
+
+```
+pending → running → completed
+                 ↘ failed
+```
+
+| State | Meaning |
+| ----- | ------- |
+| `pending` | Download is queued but not yet started |
+| `running` | Download is in progress |
+| `completed` | All files were downloaded successfully |
+| `failed` | Download encountered an error |
+
+When a sync transitions to `completed`, the task manager automatically promotes any matching pending tasks to `high` priority so workers process the new data as quickly as possible.
+
+---
+
+## POST /api/syncs
+
+Creates a new sync record in `pending` state. If a record for the same source and timestamp already exists, this call is a no-op.
+
+### Request body
+
+<ParamField body="timestamp" type="string" required>
+  Observation time in ISO 8601 format, e.g., `2025-04-20T04:00:00Z`.
+</ParamField>
+
+<ParamField body="source" type="string" default="himawari">
+  Data source identifier.
+</ParamField>
+
+### Response (201)
+
+<ResponseField name="message" type="string">Confirmation message.</ResponseField>
+<ResponseField name="timestamp" type="string">ISO 8601 observation time echoed back.</ResponseField>
+<ResponseField name="source" type="string">Source identifier echoed back.</ResponseField>
+<ResponseField name="status" type="string">Always `pending` for a newly created record.</ResponseField>
+
+<CodeGroup>
+
+```bash Create a sync record
+curl -X POST https://your-server/api/syncs \
+  -H "Authorization: Bearer twilight-secret" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "timestamp": "2025-04-20T04:00:00Z",
+    "source": "himawari"
+  }'
+```
+
+```json 201 response
+{
+  "message": "Himawari sync created successfully",
+  "timestamp": "2025-04-20T04:00:00+00:00",
+  "source": "himawari",
+  "status": "pending"
+}
+```
+
+</CodeGroup>
+
+---
+
+## PUT /api/syncs
+
+Updates an existing sync record with progress information. You can update any combination of `status`, `files`, and `size` in a single call; at least one field must be present.
+
+<Note>
+  If the record does not exist, a new one is created before applying the update.
+</Note>
+
+### Request body
+
+<ParamField body="timestamp" type="string" required>
+  Observation time in ISO 8601 format identifying the sync record to update.
+</ParamField>
+
+<ParamField body="source" type="string" default="himawari">
+  Data source identifier.
+</ParamField>
+
+<ParamField body="status" type="string">
+  New status. One of `pending`, `running`, `completed`, `failed`. Setting `running` records the start time if not already set.
+</ParamField>
+
+<ParamField body="files" type="integer">
+  Total number of files downloaded so far.
+</ParamField>
+
+<ParamField body="size" type="integer">
+  Total bytes downloaded so far.
+</ParamField>
+
+### Response (200)
+
+<ResponseField name="message" type="string">Confirmation message listing which fields were updated.</ResponseField>
+<ResponseField name="timestamp" type="string">ISO 8601 observation time.</ResponseField>
+<ResponseField name="source" type="string">Source identifier.</ResponseField>
+
+<CodeGroup>
+
+```bash Mark a sync as running
+curl -X PUT https://your-server/api/syncs \
+  -H "Authorization: Bearer twilight-secret" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "timestamp": "2025-04-20T04:00:00Z",
+    "source": "himawari",
+    "status": "running"
+  }'
+```
+
+```bash Update file count and size
+curl -X PUT https://your-server/api/syncs \
+  -H "Authorization: Bearer twilight-secret" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "timestamp": "2025-04-20T04:00:00Z",
+    "source": "himawari",
+    "status": "completed",
+    "files": 160,
+    "size": 524288000
+  }'
+```
+
+```json 200 response
+{
+  "message": "Himawari sync updated successfully (status=completed, files=160, size=524288000)",
+  "timestamp": "2025-04-20T04:00:00+00:00",
+  "source": "himawari"
+}
+```
+
+</CodeGroup>
+
+---
+
+## GET /api/syncs/\{timestamp\}
+
+Returns the sync record for a specific observation time and source.
+
+### Path parameters
+
+<ParamField path="timestamp" type="string" required>
+  Observation time in ISO 8601 format, e.g., `2025-04-20T04:00:00Z`.
+</ParamField>
+
+### Query parameters
+
+<ParamField query="source" type="string" default="himawari">
+  Data source to query.
+</ParamField>
+
+### Response (200)
+
+<ResponseField name="timestamp" type="string">ISO 8601 observation time.</ResponseField>
+<ResponseField name="source" type="string">Source identifier.</ResponseField>
+<ResponseField name="status" type="string">Current sync status.</ResponseField>
+<ResponseField name="files" type="integer">Number of files downloaded.</ResponseField>
+<ResponseField name="size" type="integer">Total bytes downloaded.</ResponseField>
+<ResponseField name="started" type="string | null">ISO 8601 UTC time when the sync began. `null` if not yet started.</ResponseField>
+<ResponseField name="ended" type="string | null">ISO 8601 UTC time of the last update. `null` if still pending.</ResponseField>
+<ResponseField name="duration" type="integer | null">Elapsed seconds between `started` and `ended`. `null` if incomplete.</ResponseField>
+<ResponseField name="speed" type="integer | null">Average download speed in KB/s. `null` if duration or size is zero.</ResponseField>
+<ResponseField name="created" type="string">ISO 8601 UTC creation time.</ResponseField>
+
+| Status | Description |
+| ------ | ----------- |
+| `200`  | Sync record returned |
+| `400`  | Invalid timestamp format |
+| `404`  | No sync found for the given timestamp and source |
+
+```bash
+curl "https://your-server/api/syncs/2025-04-20T04:00:00Z?source=himawari" \
+  -H "Authorization: Bearer twilight-secret"
+```
+
+---
+
+## GET /api/syncs
+
+Returns a paginated list of sync records ordered by observation time descending.
+
+### Query parameters
+
+<ParamField query="page" type="integer" default="1">
+  Page number (1-indexed).
+</ParamField>
+
+<ParamField query="per_page" type="integer" default="20">
+  Results per page. Maximum 100.
+</ParamField>
+
+<ParamField query="source" type="string">
+  Filter by source identifier. Omit to return records from all sources.
+</ParamField>
+
+### Response (200)
+
+<ResponseField name="syncs" type="object[]">
+  Array of sync record objects. Each has the same fields as the single-record response above.
+</ResponseField>
+
+<ResponseField name="total" type="integer">
+  Total number of records matching the filter.
+</ResponseField>
+
+<ResponseField name="page" type="integer">
+  Current page number.
+</ResponseField>
+
+<ResponseField name="per_page" type="integer">
+  Number of results per page.
+</ResponseField>
+
+<ResponseField name="pages" type="integer">
+  Total number of pages.
+</ResponseField>
+
+```bash
+curl "https://your-server/api/syncs?page=1&per_page=20&source=himawari" \
+  -H "Authorization: Bearer twilight-secret"
+```

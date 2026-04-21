@@ -1,0 +1,92 @@
+---
+title: 'Twilight API overview, base URLs, and endpoint groups'
+description: 'The Twilight API serves map tiles, manages processing tasks, tracks data sync status, and generates geographic snapshots of satellite imagery.'
+---
+
+The Twilight server exposes a REST API on port 5000 by default. All JSON API endpoints live under the `/api` prefix. Tile and snapshot endpoints are served at the root. The server returns JSON for API responses and PNG or PBF binary data for tile requests.
+
+## Base URL
+
+```
+http://your-server:5000
+```
+
+Replace `your-server` with the hostname or IP address where your Twilight server is running. There is no versioning prefix — the base URL is the server root.
+
+## Authentication
+
+Some endpoint groups require a Bearer token. See [Authentication](/api/authentication) for details on which endpoints are protected and how to pass your token.
+
+## Endpoint groups
+
+<CardGroup cols={2}>
+  <Card title="Tile serving" icon="map" href="/api/tiles">
+    Fetch raster PNG tiles for any composite and timestamp, or retrieve TileJSON metadata for map clients.
+  </Card>
+  <Card title="Composite state" icon="satellite" href="/api/tiles">
+    Query the latest available timestamp for each satellite composite. Public — no auth required.
+  </Card>
+  <Card title="Task management" icon="list-check" href="/api/tasks">
+    Create, list, claim, and update processing tasks. All task endpoints require authentication.
+  </Card>
+  <Card title="Sync management" icon="arrows-rotate" href="/api/syncs">
+    Create and update raw data sync records, and query sync status by timestamp. Requires authentication.
+  </Card>
+  <Card title="Snapshots" icon="camera" href="/api/snapshots">
+    Generate and download static PNG or MP4 snapshots of satellite imagery within a geographic bounding box.
+  </Card>
+  <Card title="Authentication" icon="key" href="/api/authentication">
+    Verify a Bearer token against the server's configured `AUTH_KEY`.
+  </Card>
+  <Card title="Vector tiles" icon="layer-group" href="/api/tiles">
+    Serve Mapbox Vector Tile (PBF) layers for land boundaries and flight information regions.
+  </Card>
+</CardGroup>
+
+## Endpoint summary
+
+| Method | Path | Auth required | Description |
+|--------|------|:---:|-------------|
+| `GET` | `/tiles/{composite}/{timestamp}/{z}/{x}/{y}.png` | No | Raster satellite tile |
+| `GET` | `/tiles/{composite}/tile.json` | No | TileJSON metadata |
+| `GET` | `/api/composites/latest` | No | Latest timestamps per composite |
+| `POST` | `/api/tasks` | Yes | Create a processing task |
+| `GET` | `/api/tasks` | Yes | List tasks with optional filters |
+| `GET` | `/api/tasks/next` | Yes | Peek at the next pending task |
+| `GET` | `/api/tasks/{task_id}` | Yes | Get a task by ID |
+| `PUT` | `/api/tasks/{task_id}/claim` | Yes | Claim a task for a worker |
+| `PUT` | `/api/tasks/{task_id}/status` | Yes | Update task status |
+| `POST` | `/api/tasks/{task_id}/profile` | Yes | Submit profiler data for a task |
+| `GET` | `/api/tasks/{task_id}/profile` | Yes | Retrieve profiler data for a task |
+| `POST` | `/api/syncs` | Yes | Create a pending sync record |
+| `PUT` | `/api/syncs` | Yes | Update an existing sync record |
+| `GET` | `/api/syncs` | Yes | List sync records (paginated) |
+| `GET` | `/api/syncs/{timestamp}` | Yes | Get sync status for a timestamp |
+| `POST` | `/api/snapshots` | No | Generate a snapshot image or video |
+| `GET` | `/snapshots/{object_name}` | No | Download a generated snapshot |
+| `POST` | `/api/auth/verify` | No | Verify a Bearer token |
+| `GET` | `/tiles/{map_type}/{z}/{x}/{y}.pbf` | No | Vector tile (lands or firs) |
+
+## Response formats
+
+**JSON** — All `/api/*` endpoints return `application/json`. Error responses include `error` and `message` fields.
+
+**PNG** — Raster tile endpoints (`/tiles/…/{z}/{x}/{y}.png`) return `image/png` binary data.
+
+**PBF** — Vector tile endpoints (`/tiles/…/{z}/{x}/{y}.pbf`) return `application/x-protobuf`, gzip-encoded.
+
+**Video/image** — Snapshot download endpoints return `image/png` or `video/mp4` depending on the requested output.
+
+## HTTP caching
+
+Successful tile responses are cached server-side:
+
+| Endpoint | Cache duration |
+|----------|---------------|
+| `/tiles/{composite}/{timestamp}/{z}/{x}/{y}.png` | 12 hours |
+| `/tiles/{composite}/tile.json` | 12 hours |
+| `/tiles/{map_type}/{z}/{x}/{y}.pbf` | 12 hours |
+
+<Note>
+  Only HTTP 200 responses are cached. Error responses (404, 400, 500) are never cached and will be re-evaluated on the next request.
+</Note>

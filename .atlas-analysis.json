@@ -1,0 +1,101 @@
+{
+  "projectType": "saas",
+  "projectName": "Twilight",
+  "projectDescription": "A real-time Himawari-8/9 satellite data visualization system with an interactive web map, distributed processing workers, and a tile-serving API.",
+  "theme": "palm",
+  "primaryColor": "#1E6FBF",
+  "lightColor": "#5BA3E8",
+  "darkColor": "#0D3F73",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "architecture"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/server",
+              "configuration/worker",
+              "configuration/client"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/docker",
+              "deployment/scaling"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/composites",
+              "guides/worker-modes",
+              "guides/snapshots"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview",
+              "api/authentication"
+            ]
+          },
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api/tiles",
+              "api/tasks",
+              "api/syncs",
+              "api/snapshots"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Real-time Himawari-8/9 satellite imagery visualization via interactive Leaflet map",
+    "Multiple satellite composites: True Color, IR Clouds, Ash, Night Microphysics, and more",
+    "Distributed worker architecture for parallel satellite data processing",
+    "Automatic NOAA S3 data monitoring and synchronization to local MinIO storage",
+    "Time-based tile navigation and side-by-side composite comparison",
+    "Snapshot and series export (PNG/MP4) with geographic coastline overlays",
+    "Task queue with priority management backed by Redis",
+    "Docker Compose deployment with nginx, Flask, MinIO, and Redis"
+  ],
+  "publicApiSurface": [
+    "GET /tiles/{composite}/{timestamp}/{z}/{x}/{y}.png",
+    "GET /tiles/{composite}/tile.json",
+    "GET /api/composites/latest",
+    "POST /api/tasks",
+    "GET /api/tasks",
+    "GET /api/tasks/{task_id}",
+    "GET /api/tasks/next",
+    "PUT /api/tasks/{task_id}/claim",
+    "PUT /api/tasks/{task_id}/status",
+    "POST /api/tasks/{task_id}/profile",
+    "GET /api/tasks/{task_id}/profile",
+    "POST /api/syncs",
+    "PUT /api/syncs",
+    "GET /api/syncs/{timestamp}",
+    "GET /api/syncs",
+    "POST /api/snapshots",
+    "GET /snapshots/{object_name}",
+    "POST /api/auth/verify",
+    "GET /tiles/{map_type}/{z}/{x}/{y}.pbf"
+  ]
+}

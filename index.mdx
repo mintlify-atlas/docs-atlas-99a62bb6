@@ -1,97 +1,58 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Twilight: Himawari-8/9 satellite data visualization"
+description: "Twilight is a real-time Himawari-8/9 satellite imagery system with an interactive web map, distributed workers, and a tile-serving API."
 ---
 
-## Setting up
+Twilight turns raw Himawari-8/9 satellite data from NOAA into interactive, time-navigable map tiles. It continuously monitors NOAA S3 for new imagery, processes it into multiple scientific composites, and serves it through a web interface your browser can explore in real time.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Deploy the full stack — server, workers, and frontend — and view live satellite imagery in minutes.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Architecture" icon="diagram-project" href="/architecture">
+    Understand how the client, server, and worker components fit together.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Satellite Composites" icon="satellite" href="/guides/composites">
+    Explore the ten available composite types, from True Color to Volcanic Ash detection.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/api/overview">
+    Tile endpoints, task management, sync tracking, and snapshot generation.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What Twilight does
 
-Everything you need to create world-class documentation.
+Twilight has three cooperating components that handle the full pipeline from raw sensor data to browser-ready tiles:
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={3}>
+  <Card title="Worker" icon="gear">
+    Downloads HSD files from NOAA S3, generates composite GeoTIFFs with SatPy, and uploads COG tiles to MinIO.
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="Server" icon="server">
+    Flask API that serves map tiles, manages the task queue, and tracks sync status via Redis.
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Client" icon="map">
+    React + Leaflet web app with time-range navigation, composite selection, and side-by-side comparison.
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+</CardGroup>
 
-## Need inspiration?
+## Get started
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Start infrastructure services">
+    Launch Redis and MinIO using Docker Compose to provide the task queue and tile storage.
+  </Step>
+  <Step title="Configure and start the server">
+    Set your MinIO and Redis credentials in environment variables, then start the Flask tile server.
+  </Step>
+  <Step title="Start the workers">
+    Run one or more worker processes with `--task`, `--sync`, and `--worker` flags to begin downloading and processing satellite data.
+  </Step>
+  <Step title="Open the web interface">
+    Navigate to the client URL, select a composite, and explore live Himawari imagery on the interactive map.
+  </Step>
+</Steps>
+
+<Note>
+  Twilight requires MinIO for tile storage and Redis for the task queue. See the [Docker deployment guide](/deployment/docker) for the fastest way to get all services running.
+</Note>

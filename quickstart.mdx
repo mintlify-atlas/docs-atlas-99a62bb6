@@ -1,80 +1,115 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quickstart: install and run Twilight on one machine"
+description: "Stand up the full Twilight stack — infrastructure, server, workers, and client — and view live Himawari satellite imagery in your browser."
 ---
 
-## Get started in three steps
+This guide walks you through starting every component of Twilight on a single machine using the default local configuration. By the end you will have Redis and MinIO running in Docker, the Flask tile server accepting requests, workers downloading and processing satellite data, and the React client open in your browser.
 
-Get your documentation site running locally and make your first customization.
+<Steps>
+  <Step title="Clone the repository">
+    Clone the Twilight repository and move into the project root.
 
-### Step 1: Set up your local environment
+    ```bash
+    git clone https://github.com/up1and/twilight.git
+    cd twilight
+    ```
+  </Step>
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Start infrastructure services">
+    Use the main `docker-compose.yml` to start Redis and MinIO. Redis drives the task queue; MinIO stores both raw HSD files and processed tiles.
 
-### Step 2: Deploy your changes
+    ```bash
+    docker compose up -d redis minio
+    ```
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    MinIO starts on port `9000` (API) and `9001` (web console). Redis starts on port `6379`. Both use the default credentials `minioadmin` / `minioadmin` unless you override them with environment variables.
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    <Tip>
+      You can verify MinIO is running by opening `http://localhost:9001` in your browser and logging in with `minioadmin` / `minioadmin`.
+    </Tip>
+  </Step>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Start the Flask server">
+    Install the server dependencies using `uv` and start the Flask tile server. The server reads its configuration from environment variables, with sensible defaults that match the Docker Compose service names.
 
-### Step 3: Go live
+    ```bash
+    uv sync
+    cd server
+    python app.py
+    ```
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    Or pass environment variables explicitly to override the defaults:
 
-## Next steps
+    ```bash
+    MINIO_ENDPOINT=127.0.0.1:9000 \
+    MINIO_ACCESS_KEY=minioadmin \
+    MINIO_SECRET_KEY=minioadmin \
+    REDIS_URL=redis://127.0.0.1:6379/0 \
+    AUTH_KEY=twilight-secret \
+    python app.py
+    ```
 
-Now that you have your docs running, explore these key features:
+    The server listens on `http://0.0.0.0:5000`. The `AUTH_KEY` value is the bearer token workers and the client use to authenticate against the API.
 
-<CardGroup cols={2}>
+    <Info>
+      All environment variables have defaults. If you are running Redis and MinIO with the Docker Compose defaults, you can start the server with just `python app.py` and it will connect automatically.
+    </Info>
+  </Step>
 
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
+  <Step title="Start the workers">
+    Install the worker dependencies using `uv`, then start all three modes together with a single command.
 
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
+    ```bash
+    uv sync
+    cd worker
+    ```
 
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
+    Start the worker with all three modes enabled:
 
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
+    ```bash
+    SERVER_URL=http://127.0.0.1:5000 \
+    MINIO_ENDPOINT=127.0.0.1:9000 \
+    MINIO_ACCESS_KEY=minioadmin \
+    MINIO_SECRET_KEY=minioadmin \
+    AUTH_KEY=twilight-secret \
+    python main.py --task --sync --worker
+    ```
 
-</CardGroup>
+    The three flags activate the three worker modes:
+
+    | Flag | Role |
+    |---|---|
+    | `--task` | Monitors NOAA S3 for new data and creates processing tasks in the queue |
+    | `--sync` | Downloads raw HSD files from NOAA S3 to local MinIO |
+    | `--worker` | Picks tasks from the queue, generates composites, and uploads tiles to MinIO |
+
+    Each mode runs as a separate thread inside the same process. You can also run them as separate processes on different machines — see `docker-compose.workers.yml` for the container-based approach.
+  </Step>
+
+  <Step title="Start the client">
+    In a new terminal, install Node dependencies and start the Vite development server.
+
+    ```bash
+    cd client
+    npm install
+    npm run dev
+    ```
+
+    The client starts at `http://localhost:5173`.
+  </Step>
+
+  <Step title="Open the browser and configure the API endpoint">
+    Open `http://localhost:5173` in your browser. Before satellite tiles appear you need to tell the client where the server is and provide the authentication token.
+
+    1. Click the **Settings** button in the interface.
+    2. Set the **API endpoint** to `http://localhost:5000`.
+    3. Set the **token** to the value you used for `AUTH_KEY` (default: `twilight-secret`).
+    4. Save the settings.
+
+    Select a composite from the dropdown and use the time selector to navigate through available imagery.
+  </Step>
+</Steps>
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  The first time you start the workers, no tiles are immediately available. The sync worker needs to download 160 HSD files for each ten-minute observation interval before the composite worker can generate tiles. This typically takes several minutes per interval. The client will show tiles as soon as the first composite finishes processing.
 </Note>

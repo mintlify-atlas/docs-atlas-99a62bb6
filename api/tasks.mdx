@@ -1,0 +1,355 @@
+---
+title: "Task management API: create, claim, and track jobs"
+description: "Create, query, claim, and update COG tile processing tasks in the Twilight worker queue. All task endpoints require Bearer token authentication."
+---
+
+The task API manages the queue of Cloud-Optimized GeoTIFF (COG) generation jobs. Workers poll this API to discover pending work, claim individual tasks, and report back status updates. All endpoints require authentication via the `Authorization` header.
+
+<Info>
+  Authenticate every request by setting `Authorization: Bearer <token>`, where `<token>` is the value of the `AUTH_KEY` environment variable on the server (default: `twilight-secret`).
+</Info>
+
+Tasks expire after a configurable number of days (default 7, controlled by `TASK_EXPIRE_DAYS`). Creating a task for a composite/timestamp pair that already has a pending or running task returns the existing task rather than creating a duplicate.
+
+---
+
+## POST /api/tasks
+
+Creates a new COG processing task. If an identical task (same composite and timestamp) is already pending or running, the existing task is returned.
+
+### Request body
+
+<ParamField body="composite" type="string" required>
+  Composite to process. Must be one of the configured composites on the server (e.g., `ir_clouds`, `true_color`, `ash`). Use underscore format.
+</ParamField>
+
+<ParamField body="timestamp" type="string" required>
+  Observation time in ISO 8601 format, e.g., `2025-04-20T04:00:00Z`.
+</ParamField>
+
+<ParamField body="priority" type="string" default="normal">
+  Task priority. One of `low`, `normal`, or `high`. Invalid values are silently coerced to `normal`. Higher-priority tasks are processed before lower-priority ones.
+</ParamField>
+
+### Response (201)
+
+<ResponseField name="task_id" type="string">
+  Unique task identifier, composed of the composite name, timestamp, and a short UUID suffix (e.g., `ir_clouds_20250420_040000_a1b2c3d4`).
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  Initial task status. Always `pending` for a newly created task.
+</ResponseField>
+
+<ResponseField name="created" type="string">
+  ISO 8601 UTC timestamp of when the task was created.
+</ResponseField>
+
+<CodeGroup>
+
+```bash Create a normal-priority task
+curl -X POST https://your-server/api/tasks \
+  -H "Authorization: Bearer twilight-secret" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "composite": "ir_clouds",
+    "timestamp": "2025-04-20T04:00:00Z",
+    "priority": "normal"
+  }'
+```
+
+```json 201 response
+{
+  "task_id": "ir_clouds_20250420_040000_a1b2c3d4",
+  "status": "pending",
+  "created": "2025-04-20T04:01:12.345678+00:00"
+}
+```
+
+</CodeGroup>
+
+---
+
+## GET /api/tasks
+
+Returns a paginated list of tasks with optional filtering.
+
+### Query parameters
+
+<ParamField query="status" type="string">
+  Filter by status. One of `pending`, `processing`, `completed`, `failed`.
+</ParamField>
+
+<ParamField query="composite" type="string">
+  Filter by composite name (underscore format).
+</ParamField>
+
+<ParamField query="priority" type="string">
+  Filter by priority. One of `low`, `normal`, `high`.
+</ParamField>
+
+<ParamField query="page" type="integer" default="1">
+  Page number (1-indexed).
+</ParamField>
+
+<ParamField query="per_page" type="integer" default="20">
+  Results per page. Maximum 100.
+</ParamField>
+
+### Response (200)
+
+<ResponseField name="tasks" type="object[]">
+  Array of task objects. See [task object fields](#task-object-fields) below.
+</ResponseField>
+
+<ResponseField name="total" type="integer">
+  Total number of tasks matching the filters.
+</ResponseField>
+
+<ResponseField name="page" type="integer">
+  Current page number.
+</ResponseField>
+
+<ResponseField name="per_page" type="integer">
+  Number of results per page.
+</ResponseField>
+
+<ResponseField name="pages" type="integer">
+  Total number of pages.
+</ResponseField>
+
+```bash
+curl "https://your-server/api/tasks?status=pending&page=1&per_page=10" \
+  -H "Authorization: Bearer twilight-secret"
+```
+
+---
+
+## GET /api/tasks/next
+
+Peeks at the next pending task in the queue without claiming it. Workers use this to decide whether to call `PUT /api/tasks/{task_id}/claim` for a specific task.
+
+<Warning>
+  This endpoint only peeks — it does not remove or lock the task. Another worker may claim the same task before you do. Always follow up with a claim request.
+</Warning>
+
+### Query parameters
+
+<ParamField query="priority" type="string">
+  Comma-separated list of priorities to consider, e.g., `high,normal`. Omit to match all priorities.
+</ParamField>
+
+<ParamField query="composite" type="string">
+  Comma-separated list of composite names to consider, e.g., `ir_clouds,true_color`. Omit to match all composites.
+</ParamField>
+
+### Response
+
+| Status | Description |
+| ------ | ----------- |
+| `200`  | Next pending task found |
+| `204`  | No pending tasks matching the filters |
+
+<ResponseField name="task_id" type="string">
+  Task identifier.
+</ResponseField>
+
+<ResponseField name="composite" type="string">
+  Composite name.
+</ResponseField>
+
+<ResponseField name="timestamp" type="string">
+  ISO 8601 observation time.
+</ResponseField>
+
+<ResponseField name="priority" type="string">
+  Task priority (`low`, `normal`, or `high`).
+</ResponseField>
+
+```bash
+curl "https://your-server/api/tasks/next?priority=high,normal&composite=ir_clouds" \
+  -H "Authorization: Bearer twilight-secret"
+```
+
+---
+
+## GET /api/tasks/\{task_id\}
+
+Returns the full task object for a given task ID.
+
+### Path parameters
+
+<ParamField path="task_id" type="string" required>
+  Task identifier returned by `POST /api/tasks` or `GET /api/tasks/next`.
+</ParamField>
+
+### Response (200)
+
+See [task object fields](#task-object-fields) below.
+
+| Status | Description |
+| ------ | ----------- |
+| `200`  | Full task object |
+| `404`  | Task not found |
+
+---
+
+## PUT /api/tasks/\{task_id\}/claim
+
+Atomically claims a pending task for a specific worker, marking its status as `processing`. Once claimed, the task is removed from the priority queue so other workers cannot claim it.
+
+### Path parameters
+
+<ParamField path="task_id" type="string" required>
+  ID of the task to claim.
+</ParamField>
+
+### Request body
+
+<ParamField body="worker_id" type="string" required>
+  Identifier for the worker claiming the task, e.g., `worker-1` or a hostname.
+</ParamField>
+
+### Response (200)
+
+<ResponseField name="task_id" type="string">Task identifier.</ResponseField>
+<ResponseField name="composite" type="string">Composite name.</ResponseField>
+<ResponseField name="timestamp" type="string">ISO 8601 observation time.</ResponseField>
+<ResponseField name="status" type="string">Updated status — always `running` after a successful claim.</ResponseField>
+<ResponseField name="worker_id" type="string">Worker ID that claimed the task.</ResponseField>
+
+| Status | Description |
+| ------ | ----------- |
+| `200`  | Task claimed successfully |
+| `404`  | Task not found or already claimed |
+
+<CodeGroup>
+
+```bash Claim a task
+curl -X PUT https://your-server/api/tasks/ir_clouds_20250420_040000_a1b2c3d4/claim \
+  -H "Authorization: Bearer twilight-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"worker_id": "worker-1"}'
+```
+
+```json 200 response
+{
+  "task_id": "ir_clouds_20250420_040000_a1b2c3d4",
+  "composite": "ir_clouds",
+  "timestamp": "2025-04-20T04:00:00+00:00",
+  "status": "running",
+  "worker_id": "worker-1"
+}
+```
+
+</CodeGroup>
+
+---
+
+## PUT /api/tasks/\{task_id\}/status
+
+Updates the status of a task. When a task transitions to `completed`, the server also updates the composite state so that tile requests for that timestamp are immediately served.
+
+### Path parameters
+
+<ParamField path="task_id" type="string" required>
+  Task identifier.
+</ParamField>
+
+### Request body
+
+<ParamField body="status" type="string" required>
+  New status. One of `pending`, `processing`, `completed`, `failed`.
+</ParamField>
+
+<ParamField body="message" type="string">
+  Optional human-readable message, e.g., an error description when setting `failed`.
+</ParamField>
+
+### Response (200)
+
+```json
+{ "message": "Task status updated successfully" }
+```
+
+| Status | Description |
+| ------ | ----------- |
+| `200`  | Status updated |
+| `400`  | Missing or invalid `status` value |
+| `404`  | Task not found |
+
+```bash
+curl -X PUT https://your-server/api/tasks/ir_clouds_20250420_040000_a1b2c3d4/status \
+  -H "Authorization: Bearer twilight-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"status": "completed"}'
+```
+
+---
+
+## POST /api/tasks/\{task_id\}/profile
+
+Saves profiling data captured during task execution, such as per-subtask timings and resource utilisation metrics.
+
+### Path parameters
+
+<ParamField path="task_id" type="string" required>
+  Task identifier.
+</ParamField>
+
+### Request body
+
+<ParamField body="tasks" type="object[]">
+  Array of per-subtask timing records captured by the profiler.
+</ParamField>
+
+<ParamField body="resources" type="object[]">
+  Array of resource utilisation samples (CPU, memory, etc.) captured during processing.
+</ParamField>
+
+### Response (201)
+
+```json
+{ "message": "Profile saved" }
+```
+
+---
+
+## GET /api/tasks/\{task_id\}/profile
+
+Retrieves previously saved profiling data for a task.
+
+### Path parameters
+
+<ParamField path="task_id" type="string" required>
+  Task identifier.
+</ParamField>
+
+### Response (200)
+
+<ResponseField name="task_id" type="string">Task identifier.</ResponseField>
+<ResponseField name="tasks" type="object[]">Array of per-subtask timing records.</ResponseField>
+<ResponseField name="resources" type="object[]">Array of resource utilisation samples.</ResponseField>
+
+| Status | Description |
+| ------ | ----------- |
+| `200`  | Profile data returned |
+| `404`  | No profile data found for the task |
+
+---
+
+## Task object fields
+
+The full task object is returned by `GET /api/tasks/{task_id}` and the tasks array in `GET /api/tasks`.
+
+<ResponseField name="task_id" type="string">Unique task identifier.</ResponseField>
+<ResponseField name="composite" type="string">Composite name (underscore format).</ResponseField>
+<ResponseField name="timestamp" type="string">ISO 8601 observation time.</ResponseField>
+<ResponseField name="priority" type="string">`low`, `normal`, or `high`.</ResponseField>
+<ResponseField name="status" type="string">`pending`, `running`, `completed`, or `failed`.</ResponseField>
+<ResponseField name="created" type="string">ISO 8601 UTC creation time.</ResponseField>
+<ResponseField name="started" type="string | null">ISO 8601 UTC time when a worker claimed the task. `null` if not yet started.</ResponseField>
+<ResponseField name="ended" type="string | null">ISO 8601 UTC time when the task reached a terminal state. `null` if still in progress.</ResponseField>
+<ResponseField name="duration" type="number | null">Elapsed seconds between `started` and `ended`. `null` if incomplete.</ResponseField>
+<ResponseField name="worker_id" type="string | null">ID of the worker that claimed the task. `null` if unclaimed.</ResponseField>
+<ResponseField name="message" type="string | null">Optional status message, typically an error description for failed tasks.</ResponseField>
